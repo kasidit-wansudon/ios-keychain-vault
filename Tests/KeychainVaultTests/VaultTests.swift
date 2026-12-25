@@ -352,6 +352,17 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
         #expect(keychain.openContexts.contains(ObjectIdentifier(context)))
     }
 
+    @Test("a lock while the Secure Enclave signs keeps the signature back", arguments: [false, true]) func lockWhileSigning(fails: Bool) async throws {
+        _ = try await vault.signingKey("payment", protection: .userPresence)
+        keys.whileSigning = { [vault] in
+            vault.lock()
+            if fails { throw LAError(.invalidContext) }
+        }
+        let signature = Task { try await vault.sign(Data("pay".utf8), with: "payment") }
+        await person.answer()
+        await #expect(throws: VaultError.locked) { try await signature.value }
+    }
+
     @Test("removeAll removes both values and keys and locks") func removeAll() async throws {
         try await vault.store("x", for: plain)
         _ = try await vault.signingKey("device")

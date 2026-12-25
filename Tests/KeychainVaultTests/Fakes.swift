@@ -157,6 +157,7 @@ final class FakePerson: @unchecked Sendable {
 final class SoftwareKeys: SigningKeys, @unchecked Sendable {
     private(set) var made = 0
     private(set) var contexts: [LAContext?] = []
+    var whileSigning: (() throws -> Void)?
 
     func make(_ control: SecAccessControl) throws -> Data {
         made += 1
@@ -167,6 +168,7 @@ final class SoftwareKeys: SigningKeys, @unchecked Sendable {
 
     func sign(_ data: Data, with blob: Data, context: LAContext?) throws -> P256.Signing.ECDSASignature {
         contexts.append(context)
+        try whileSigning?()
         return try P256.Signing.PrivateKey(rawRepresentation: blob).signature(for: data)
     }
 }
