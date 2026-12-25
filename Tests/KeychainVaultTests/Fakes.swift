@@ -19,6 +19,13 @@ final class FakeKeychain: Keychain, @unchecked Sendable {
 
     var stored: [Attributes] { lock.withLock { items } }
 
+    /// Every protected read looks once whether the value exists before it goes to the prompt. When that many
+    /// have looked, a moment later all of them wait there.
+    func readsArrive(_ count: Int) async throws {
+        while lock.withLock({ calls.filter { $0 == "find" }.count }) < count { try await Task.sleep(for: .milliseconds(1)) }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
     private func perform<T>(_ name: String, _ query: Attributes, failed: (OSStatus) -> T, _ body: () -> T) -> T {
         lock.withLock {
             precondition(query[kSecUseDataProtectionKeychain] as? Bool == true, "would use the file keychain on the Mac")
@@ -91,6 +98,8 @@ final class FakePerson: @unchecked Sendable {
     private var open: [Prompt] = []
     private var asked: [Protection] = []
     private var clock = ContinuousClock.now
+    /// Runs when a face was recognised, just before the vault hears of it.
+    var whenRecognised: (@Sendable () -> Void)?
 
     init(_ keychain: FakeKeychain) { self.keychain = keychain }
 
@@ -125,6 +134,7 @@ final class FakePerson: @unchecked Sendable {
                     person.open.append(Prompt(protection: protection, answer: answer, context: context))
                 }
             }
+            person.whenRecognised?()
         }
 
         func revoke() {
@@ -138,8 +148,8 @@ final class FakePerson: @unchecked Sendable {
         }
     }
 
-    func gatekeeper(_ duration: Duration) -> Gatekeeper {
-        Gatekeeper(duration: duration, makePermission: { FakePermission(self) }, now: { self.now })
+    func gatekeeper(_ duration: Duration, beforePrompt: @escaping @Sendable () -> Void = {}) -> Gatekeeper {
+        Gatekeeper(duration: duration, makePermission: { beforePrompt(); return FakePermission(self) }, now: { self.now })
     }
 }
 

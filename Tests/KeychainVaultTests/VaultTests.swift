@@ -150,9 +150,10 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
     }
 
     @Test("twenty reads at once show one prompt") func onePrompt() async throws {
-        let vault = try await vault()
+        // With a duration, a read that is late on a slow machine uses the permission and does not hang.
+        let vault = try await vault(.seconds(60))
         let reads = (0..<20).map { _ in Task { try await vault.value(for: biometric) } }
-        try await Task.sleep(for: .milliseconds(50))
+        try await keychain.readsArrive(20)
         await person.answer()
         for read in reads { #expect(try await read.value == "secret") }
         #expect(person.prompts.count == 1)
@@ -220,11 +221,11 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
     }
 
     @Test("a cancelled task does not take the prompt away from the others") func cancelledCaller() async throws {
-        let vault = try await vault()
+        let vault = try await vault(.seconds(60))
         let first = Task { try await vault.value(for: biometric) }
         await person.promptOpens()
         let second = Task { try await vault.value(for: biometric) }
-        try await Task.sleep(for: .milliseconds(50))
+        try await keychain.readsArrive(2)
         first.cancel()
         await person.answer()
         #expect(try await second.value == "secret")
@@ -235,7 +236,7 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
         let read = Task { try await vault.value(for: biometric) }
         let other = Task { try await vault.value(for: presence) }
         await person.promptOpens()
-        try await Task.sleep(for: .milliseconds(50))
+        try await keychain.readsArrive(2)
         vault.lock()
         await #expect(throws: VaultError.locked) { try await read.value }
         await #expect(throws: VaultError.locked) { try await other.value }
@@ -257,13 +258,30 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
 
     @Test("a face that is recognised at the moment of the lock does not unlock the vault again") func lockAtTheSameMoment() async throws {
         let vault = try await vault(.seconds(60))
-        for _ in 0..<200 {
-            let read = Task { try await vault.value(for: biometric) }
-            await person.answer()
-            vault.lock()
-            _ = await read.result   // the value or .locked, both are fine
-            #expect(vault.isLocked)
+        person.whenRecognised = { vault.lock() }
+        let read = Task { try await vault.value(for: biometric) }
+        await person.answer()
+        await #expect(throws: VaultError.locked) { try await read.value }
+        #expect(vault.isLocked)
+    }
+
+    @Test("locking does not wait for the system to prepare a prompt") func lockWhilePreparing() async throws {
+        let isPreparing = DispatchSemaphore(value: 0), mayContinue = DispatchSemaphore(value: 0)
+        let gatekeeper = person.gatekeeper(.seconds(60)) {
+            isPreparing.signal()
+            _ = mayContinue.wait(timeout: .now() + 5)
         }
+        let open = Task { _ = try await gatekeeper.open(for: .userPresence, reason: "") }
+        let duration = await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                isPreparing.wait()
+                done.resume(returning: ContinuousClock().measure { gatekeeper.lock() })
+            }
+        }
+        mayContinue.signal()
+        #expect(duration < .seconds(1))
+        await #expect(throws: VaultError.locked) { try await open.value }
+        #expect(person.prompts.isEmpty)
     }
 
     @Test("the notification locks before it returns") func background() async throws {
