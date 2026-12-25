@@ -54,6 +54,9 @@ let publicKey = try await vault.signingKey("device", protection: .userPresence) 
 let signature = try await vault.sign(challenge, with: "device", reason: "Confirm the payment")
 ```
 
+Asking for an existing key with another protection throws, so a key made without a prompt is never taken for one
+that has it.
+
 P-256 with SHA-256, made with CryptoKit in the Secure Enclave. The keychain holds a blob that only this Secure
 Enclave can use; the private key cannot be read by anyone, the app included.
 
@@ -109,6 +112,8 @@ The package has not run on a physical device. **Not** tested, because it needs o
 
 - Keychain items survive the deletion of the app. Call `removeAll()` at the first start if that is not wanted.
 - Without `accessGroup:` the system searches all groups of the app. Give a shared vault its own service name.
+- When an update of your app gives a key a stricter protection, the stored item keeps the old one until the next
+  `store`.
 - The vault protects values at rest. Once your code holds one, it is ordinary memory.
 
 MIT license.

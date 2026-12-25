@@ -67,7 +67,7 @@ public actor Vault {
             guard try exists(key.name) else { return nil }
             pass = try await gatekeeper.open(for: key.protection, reason: reason)
         }
-        guard let data = try read(key.name, kind: .value, pass: pass) else { return nil }
+        guard let data = try read(key.name, pass: pass) else { return nil }
         do { return try JSONDecoder().decode(Value.self, from: data) } catch { throw VaultError.unreadable(key: key.name) }
     }
 
@@ -105,9 +105,10 @@ public actor Vault {
 
     /// Returns the public half of the P-256 key with this name and makes the key in the Secure Enclave when
     /// there is none. The private half can be used through `sign`, but nobody can read it, the app included.
+    /// Throws `signingKeyHasProtection` when the existing key was made with another protection.
     public func signingKey(_ name: String, protection: Protection = .whenUnlocked) throws -> P256.Signing.PublicKey {
         guard !synced else { throw VaultError.notSyncable }
-        if let blob = try read(name, kind: .signingKey, pass: nil) { return try signingKeys.publicKey(of: blob) }
+        if let key = try findSigningKey(name) { return try publicKey(of: key, madeWith: protection) }
         let blob = try signingKeys.make(protection.accessControl(forPrivateKey: true))
         // The blob itself needs no prompt: without the Secure Enclave, which does ask, it is useless.
         var item = query(name, .signingKey)
@@ -116,27 +117,34 @@ public actor Vault {
         item[kSecValueData] = blob
         let status = keychain.add(item)
         // Another process of the same access group was faster. Its key counts.
-        if status == errSecDuplicateItem, let blob = try read(name, kind: .signingKey, pass: nil) {
-            return try signingKeys.publicKey(of: blob)
-        }
+        if status == errSecDuplicateItem, let key = try findSigningKey(name) { return try publicKey(of: key, madeWith: protection) }
         guard status == errSecSuccess else { throw VaultError(status: status) }
         return try signingKeys.publicKey(of: blob)
     }
 
-    /// Signs with ECDSA and SHA-256. Asks the person first when the key was made with such a protection.
-    /// Returns nil when there is no key with this name. Errors of the Secure Enclave are passed on as they are.
-    public func sign(_ data: Data, with name: String, reason: String = "Sign with your key") async throws -> P256.Signing.ECDSASignature? {
+    private func publicKey(of key: (blob: Data, protection: Protection), madeWith expected: Protection) throws -> P256.Signing.PublicKey {
+        guard key.protection == expected else { throw VaultError.signingKeyHasProtection(key.protection) }
+        return try signingKeys.publicKey(of: key.blob)
+    }
+
+    private func findSigningKey(_ name: String) throws -> (blob: Data, protection: Protection)? {
         var query = query(name, .signingKey)
         query[kSecReturnAttributes] = true
         query[kSecReturnData] = true
         let (status, result) = keychain.find(query)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let item = result as? Attributes, let blob = item[kSecValueData] as? Data else {
-            throw VaultError(status: status)
-        }
-        let protection = (item[kSecAttrGeneric] as? Data).flatMap { Protection(rawValue: String(decoding: $0, as: UTF8.self)) }
+        guard status == errSecSuccess else { throw VaultError(status: status) }
+        guard let item = result as? Attributes, let blob = item[kSecValueData] as? Data, let note = item[kSecAttrGeneric] as? Data,
+              let protection = Protection(rawValue: String(decoding: note, as: UTF8.self)) else { throw VaultError.unreadable(key: name) }
+        return (blob, protection)
+    }
+
+    /// Signs with ECDSA and SHA-256. Asks the person first when the key was made with such a protection.
+    /// Returns nil when there is no key with this name. Errors of the Secure Enclave are passed on as they are.
+    public func sign(_ data: Data, with name: String, reason: String = "Sign with your key") async throws -> P256.Signing.ECDSASignature? {
+        guard let (blob, protection) = try findSigningKey(name) else { return nil }
         var pass: Gatekeeper.Pass?
-        if let protection, protection.needsAuthentication { pass = try await gatekeeper.open(for: protection, reason: reason) }
+        if protection.needsAuthentication { pass = try await gatekeeper.open(for: protection, reason: reason) }
         do {
             let signature = try signingKeys.sign(data, with: blob, context: pass?.context)
             if let pass, !gatekeeper.isValid(pass) { throw VaultError.locked }
@@ -214,8 +222,8 @@ public actor Vault {
         return true
     }
 
-    private func read(_ name: String, kind: Kind, pass: Gatekeeper.Pass?) throws -> Data? {
-        var query = query(name, kind)
+    private func read(_ name: String, pass: Gatekeeper.Pass?) throws -> Data? {
+        var query = query(name, .value)
         query[kSecReturnData] = true
         query[kSecUseAuthenticationContext] = pass?.context ?? silentContext
         let (status, result) = keychain.find(query)

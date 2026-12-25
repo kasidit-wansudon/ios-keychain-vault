@@ -341,6 +341,13 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
         #expect(try await vault.signingKey("device").rawRepresentation == rival.publicKey.rawRepresentation)
     }
 
+    @Test("a key that exists with a weaker protection is not passed off as a protected one") func otherProtection() async throws {
+        let first = try await vault.signingKey("payment")
+        await #expect(throws: VaultError.signingKeyHasProtection(.whenUnlocked)) { try await vault.signingKey("payment", protection: .userPresence) }
+        #expect(try await vault.signingKey("payment").rawRepresentation == first.rawRepresentation)
+        #expect(keys.made == 1)
+    }
+
     @Test("a protected key asks and hands the permission to the Secure Enclave") func protected() async throws {
         _ = try await vault.signingKey("payment", protection: .currentBiometry)
         #expect(person.prompts.isEmpty)

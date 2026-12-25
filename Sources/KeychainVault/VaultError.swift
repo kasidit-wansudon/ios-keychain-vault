@@ -17,6 +17,9 @@ public enum VaultError: Error, Equatable {
     case unreadable(key: String)
     /// This protection ties a value to one device, so it does not go together with iCloud.
     case notSyncable
+    /// A signing key with this name exists, but was made with this other protection. It is not replaced, because
+    /// a server may know it. Ask for it with that protection, or remove it first.
+    case signingKeyHasProtection(Protection)
     /// The keychain would have to ask the person first, or the device is locked.
     case interactionNotAllowed
     /// The app lacks the keychain or the access group entitlement.
