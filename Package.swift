@@ -9,6 +9,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "KeychainVault"),
+        .executableTarget(name: "vault-demo", dependencies: ["KeychainVault"], path: "Demo", exclude: ["run.sh", "demo.entitlements"]),
         .testTarget(name: "KeychainVaultTests", dependencies: ["KeychainVault"]),
     ]
 )
