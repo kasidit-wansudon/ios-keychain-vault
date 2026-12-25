@@ -18,6 +18,13 @@ public actor Vault {
     private let signingKeys: any SigningKeys
     private let gatekeeper: Gatekeeper
     private let observer: LockObserver?
+    /// For reads without a prompt. An item stored with a stricter protection fails with it, instead of blocking
+    /// this thread with a prompt. Kept, because making a context takes a round trip to a system service.
+    private lazy var silentContext = {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        return context
+    }()
 
     /// - Parameters:
     ///   - service: separates this vault from others of the same app, for example a reverse domain name.
@@ -210,14 +217,7 @@ public actor Vault {
     private func read(_ name: String, kind: Kind, pass: Gatekeeper.Pass?) throws -> Data? {
         var query = query(name, kind)
         query[kSecReturnData] = true
-        if let pass {
-            query[kSecUseAuthenticationContext] = pass.context
-        } else {
-            // An item stored with a stricter protection fails here instead of blocking this thread with a prompt.
-            let silent = LAContext()
-            silent.interactionNotAllowed = true
-            query[kSecUseAuthenticationContext] = silent
-        }
+        query[kSecUseAuthenticationContext] = pass?.context ?? silentContext
         let (status, result) = keychain.find(query)
         // The lock may have come while the keychain was working; then the status means nothing.
         if let pass, !gatekeeper.isValid(pass) { throw VaultError.locked }

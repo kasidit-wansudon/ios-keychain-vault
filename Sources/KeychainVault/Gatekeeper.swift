@@ -85,10 +85,11 @@ final class Gatekeeper: Sendable {
     /// Returns at once while an earlier permission is still good. Callers that come during a prompt share its result.
     func open(for protection: Protection, reason: String) async throws -> Pass {
         let period = state.withLockUnchecked { $0.period }
+        var permission: (any Permission)?
         while true {
             try Task.checkCancellation()
-            let now = now()
-            enum Step { case pass(Pass), join(Prompt), wait(Prompt) }
+            let now = now(), made = permission
+            enum Step { case pass(Pass), join(Prompt), wait(Prompt), make }
             let step: Step = try state.withLockUnchecked { state in
                 guard state.period == period else { throw VaultError.locked }
                 if let grant = state.grants[protection], now < grant.expires {
@@ -96,7 +97,7 @@ final class Gatekeeper: Sendable {
                 }
                 // The system shows one prompt at a time; a different one has to wait for its turn.
                 if let prompt = state.prompt { return prompt.protection == protection ? .join(prompt) : .wait(prompt) }
-                let permission = makePermission()
+                guard let permission = made else { return .make }
                 // Not a child task: others may be waiting for the same prompt when this caller is cancelled.
                 let task = Task { try await permission.ask(for: protection, reason: reason) }
                 let prompt = Prompt(protection: protection, permission: permission, task: task)
@@ -106,6 +107,9 @@ final class Gatekeeper: Sendable {
             switch step {
             case .pass(let pass): return pass
             case .wait(let prompt): await finish(prompt)
+            // Outside of the critical section: making an LAContext waits for a system service, and `lock()`,
+            // which often runs on the main thread, must not have to wait for that.
+            case .make: permission = makePermission()
             case .join(let prompt):
                 await finish(prompt)
                 guard state.withLockUnchecked({ $0.period }) == period else { throw VaultError.locked }
