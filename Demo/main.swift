@@ -14,6 +14,15 @@ extension VaultKey where Value == Session {
     static let guarded = VaultKey("guarded", protection: .currentBiometry)
 }
 
+/// On a busy Mac a simulator that has just started cannot show the prompt for a while, and says so after 5 seconds.
+func guardedSession(attempts: Int = 12) async throws -> Session? {
+    do {
+        return try await vault.value(for: .guarded, reason: "Show your session")
+    } catch VaultError.authenticationUnavailable where attempts > 1 {
+        return try await guardedSession(attempts: attempts - 1)
+    }
+}
+
 let vault = Vault(service: "dev.example.vault-demo", unlockDuration: .seconds(60))
 do {
     try await vault.removeAll()
@@ -33,7 +42,7 @@ do {
     if CommandLine.arguments.contains("--face-id") {
         try await vault.store(Session(user: "mali", refreshToken: "three"), for: .guarded)
         print("before Face ID, locked:", vault.isLocked)
-        print("guarded:", try await vault.value(for: .guarded, reason: "Show your session") as Any)
+        print("guarded:", try await guardedSession() as Any)
         print("after Face ID, locked:", vault.isLocked)
         vault.lock()
         print("after lock(), locked:", vault.isLocked)

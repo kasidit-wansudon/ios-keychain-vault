@@ -8,7 +8,8 @@ public enum VaultError: Error, Equatable {
     /// The person closed the Face ID, Touch ID or passcode prompt.
     case cancelled
     case authenticationFailed
-    /// No biometry or passcode set up on this device, or biometry is locked after too many attempts.
+    /// Nobody could be asked: no biometry or passcode set up on this device, biometry locked after too many
+    /// attempts, or the system did not show the prompt.
     case authenticationUnavailable
     /// The value exists, but nobody can read it any more: faces or fingers changed after it was stored.
     /// Remove it and let the person sign in again.
@@ -42,8 +43,9 @@ public enum VaultError: Error, Equatable {
         if let error = error as? VaultError { self = error; return }
         self = switch (error as? LAError)?.code {
         case .userCancel, .systemCancel, .appCancel: .cancelled
-        case .biometryNotAvailable, .biometryNotEnrolled, .biometryLockout, .passcodeNotSet, .notInteractive: .authenticationUnavailable
-        default: .authenticationFailed
+        case .authenticationFailed: .authenticationFailed
+        // Also codes that Apple does not document, such as -1000 when the system is too busy to show the prompt.
+        default: .authenticationUnavailable
         }
     }
 }

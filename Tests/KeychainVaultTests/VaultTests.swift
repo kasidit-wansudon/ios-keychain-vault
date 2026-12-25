@@ -212,7 +212,8 @@ private let presence = VaultKey<String>("note", protection: .userPresence)
     @Test("closing the prompt is reported, and the next read asks again") func cancel() async throws {
         let vault = try await vault(.seconds(60))
         for (code, error) in [(LAError.Code.userCancel, VaultError.cancelled), (.authenticationFailed, .authenticationFailed),
-                              (.biometryNotEnrolled, .authenticationUnavailable), (.biometryLockout, .authenticationUnavailable)] {
+                              (.biometryNotEnrolled, .authenticationUnavailable), (.biometryLockout, .authenticationUnavailable),
+                              (LAError.Code(rawValue: -1000)!, .authenticationUnavailable)] {
             let read = Task { try await vault.value(for: biometric) }
             await person.answer(code)
             await #expect(throws: error) { try await read.value }
